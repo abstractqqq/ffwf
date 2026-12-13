@@ -73,9 +73,9 @@ class FwfSource:
         predicate : pl.Expr | None
             Optional filter expression.
         n_rows : int | None
-            Optional row limit.
+            Optional limit on source rows, before applying the predicate.
         batch_size : int | None
-            Optional override for the chunk size.
+            Suggested chunk size, used when chunk_size was not supplied.
 
         Yields
         ------
@@ -99,18 +99,17 @@ class FwfSource:
         else:
             active_specs = list(self.specs)
 
-        max_rows = n_rows if predicate is None else None
-
+        # Polars pushes a limit into the source only when it precedes the filter.
+        # Enforce it in the reader so filtering cannot pull in later source rows.
         reader = FwfReader(
             self.path,
             active_specs,
             self.line_length,
             parallel=self.parallel,
-            chunk_size=self.chunk_size,
-            max_rows=max_rows,
+            chunk_size=self.chunk_size if self.chunk_size is not None else batch_size,
+            max_rows=n_rows,
         )
 
-        count = 0
         while True:
             capsule_tuples = reader.next_burst()
             if not capsule_tuples:
@@ -125,19 +124,8 @@ class FwfSource:
                 if need_post_select and with_columns is not None:
                     df = df.select(with_columns)
 
-                if n_rows is not None:
-                    remaining = n_rows - count
-                    if remaining <= 0:
-                        return
-                    if len(df) > remaining:
-                        df = df.head(remaining)
-
                 if len(df) > 0:
-                    count += len(df)
                     yield df
-
-                if n_rows is not None and count >= n_rows:
-                    return
 
 
 # ==============================================================================
